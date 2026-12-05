@@ -20,7 +20,7 @@
 - ✅ **连续播放与排序**：当前文件夹一键顺序 / 随机播放；拖动卡片调整顺序（保存在音效库里）
 - ✅ **全局快捷键**：按键录制设置，游戏全屏时也能触发
 - ✅ **不拦截组合键**（Windows）：如「对讲键 + 数字」，按下时 FerryMic 放音效、按键照样传给游戏（切武器照常），也支持鼠标侧键
-- ✅ **外观**：深色 / 浅色 / 跟随系统，主题色 7 种预设 + 自定义；App 图标颜色可跟随主题色
+- ✅ **外观**：深色 / 浅色 / 跟随系统，主题色 7 种预设 + 自定义，标题栏与启动画面一起跟随主题色
 - ✅ **音效资源**：左侧地球按钮打开免费 / 开放音效网站合集（Freesound、Pixabay、Mixkit、BBC 等），可添加自己的网址；
   App 里在预览窗口打开，下载的音频文件自动存进音效库的「下载」文件夹
 - ✅ **多语言**：简体中文 / English，设置里切换（默认跟随系统），界面、错误提示、托盘菜单一起切换
@@ -65,9 +65,11 @@
 - 🎨 **标题栏与启动画面跟随主题色**：标题栏 FerryMic 字样旁的波浪图标、启动画面的波浪和字母 i 的点，
   现在都跟着「外观 → 主题色」走——7 个预设和自定义调色都支持。启动时会先读一次设置，所以
   **下次启动的第一帧就是上次设的颜色**，不用等服务起来再改。启动画面的字标保持黑白。
-- 🔍 **标题栏三键图标放大**：最小化 / 最大化 / 关闭的图标从 16px 盒子（实际笔画约 7px）放大到
-  26px（约 12px），和系统标题栏的份量接近；栏高、按钮宽度、hover 区域都不变，最大化时的「还原」
-  图标也一并调整。
+- 🔍 **标题栏三键图标放大并细化**：最小化 / 最大化 / 关闭的图标从 16px 盒子（笔画约 0.9px）改成
+  **24px 盒子 + 1.1px 笔画**，清晰但不笨重；左侧波浪图标 18px、FerryMic 字标 13px，和右侧三键取得
+  平衡。栏高、按钮宽度、hover 区域都不变，最大化时的「还原」图标也一并调整。
+- 🗑️ **移除「任务栏 / 托盘图标也跟随主题色」开关**：这个选项会按主题色旋转任务栏 / 托盘图标的色相，
+  现在统一用原图图标，设置项、接口与着色代码一并去掉（旧配置里的这一项会被忽略，下次保存自动消失）。
 - 🛡️ 主题色特别接近底色时（比如浅色主题配近白色），标题栏图标和启动画面会自动把明度往反方向推一点，
   避免看不见；其余情况与主题色完全一致。
 
@@ -274,7 +276,7 @@ apps/app（桌面 App，Tauri）              apps/server（浏览器版入口�
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/app` | 版本、平台、数据目录、音效库位置、输出设备、外观、手机遥控、窗口选项、虚拟麦克风状态 |
-| POST | `/api/settings` | 修改设置 `{theme_mode?, accent?, auto_virtual_mic?, tint_app_icon?, close_action?, language?, sound_defaults?}`（`language`：`system` / `zh-CN` / `en`；`sound_defaults`：`{looping, exclusive, gain_db, speed}`；`custom_sites`：`[{name, url}]`） |
+| POST | `/api/settings` | 修改设置 `{theme_mode?, accent?, auto_virtual_mic?, close_action?, language?, sound_defaults?}`（`language`：`system` / `zh-CN` / `en`；`sound_defaults`：`{looping, exclusive, gain_db, speed}`；`custom_sites`：`[{name, url}]`） |
 | POST | `/api/window` | 回答关闭询问 `{action: "tray" \| "quit" \| "cancel", remember}`（桌面 App） |
 | POST | `/api/open-url` | 打开网址 `{url, title?, external}`：App 里默认在预览窗口打开，`external` 用系统浏览器；只允许 http(s) |
 | POST | `/api/pick-folder` | 在电脑上弹出「选择文件夹」对话框，返回 `{path}` |

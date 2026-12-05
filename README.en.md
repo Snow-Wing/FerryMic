@@ -21,7 +21,7 @@ microphone, so the people on the other end hear both your voice and the effects.
 - ✅ **Seek bar**: drag the bar at the bottom of a playing card to jump
 - ✅ **Global hotkeys**: record a key combo; works while other programs are full-screen
 - ✅ **Pass-through combos** (Windows): e.g. "push-to-talk + a digit" — FerryMic plays the sound and the keys still reach the game (weapon switching keeps working); mouse side buttons work too
-- ✅ **Appearance**: dark / light / follow system, 7 accent presets + custom; the app icon can follow the accent colour
+- ✅ **Appearance**: dark / light / follow system, 7 accent presets + custom — the title bar and the splash follow it too
 - ✅ **Sound sites**: the globe button on the left lists free / open sound websites (Freesound, Pixabay, Mixkit, BBC and more), and you can add your own;
   in the app they open in a preview window, and audio files downloaded there go straight into the "Downloads" folder of your library
 - ✅ **Languages**: Simplified Chinese / English, switch in Settings (follows the system by default); UI, error messages and tray menu switch together
@@ -68,9 +68,13 @@ Every push to `main` and every PR runs `.github/workflows/ci.yml`: formatting, c
   seven presets and for custom colours alike. The settings are read once at start-up, so **the first
   frame of the next launch already has the colour you picked** instead of waiting for the service. The
   wordmark itself stays black / white.
-- 🔍 **Bigger window buttons**: the minimize / maximize / close glyphs went from a 16px box (~7px
-  strokes) to a 26px box (~12px), close to the weight of a system title bar. The bar height, button
-  width and hover areas are unchanged, and the "restore" glyph was adjusted to match.
+- 🔍 **Bigger, finer window buttons**: the minimize / maximize / close glyphs went from a 16px box
+  (~0.9px strokes) to a **24px box with 1.1px strokes** — clear without the heavy look. The wave icon
+  is 18px and the wordmark 13px, balancing the buttons on the right. Bar height, button width and
+  hover areas are unchanged, and the "restore" glyph was adjusted to match.
+- 🗑️ **Removed the "taskbar / tray icon follows the accent" toggle**: it rotated the app icon's hue
+  with the accent; the original artwork is now always used. The setting, the API field and the tinting
+  code are gone (the old key is ignored and disappears on the next save).
 - 🛡️ If the accent is very close to the background (light theme with a near-white accent, say), the
   chrome nudges its lightness away from the background so the icons stay visible; otherwise the colour
   is used as-is.
@@ -286,7 +290,7 @@ See [Soundboard architecture](docs/en/soundboard-architecture.md).
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/app` | Version, platform, data directory, library location, output device, appearance, phone remote, window options, virtual mic status |
-| POST | `/api/settings` | Update settings `{theme_mode?, accent?, auto_virtual_mic?, tint_app_icon?, close_action?, language?, sound_defaults?, custom_sites?}` (`language`: `system` / `zh-CN` / `en`; `sound_defaults`: `{looping, exclusive, gain_db, speed}`; `custom_sites`: `[{name, url}]`) |
+| POST | `/api/settings` | Update settings `{theme_mode?, accent?, auto_virtual_mic?, close_action?, language?, sound_defaults?, custom_sites?}` (`language`: `system` / `zh-CN` / `en`; `sound_defaults`: `{looping, exclusive, gain_db, speed}`; `custom_sites`: `[{name, url}]`) |
 | POST | `/api/window` | Answer the close prompt `{action: "tray" \| "quit" \| "cancel", remember}` (desktop app) |
 | POST | `/api/open-url` | Open an address `{url, title?, external}`: the app's preview window by default, the system browser with `external`; http(s) only |
 | POST | `/api/pick-folder` | Show a "choose folder" dialog on the computer; returns `{path}` |

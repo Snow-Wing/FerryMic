@@ -262,7 +262,6 @@ struct AppInfo {
     accent: String,
     /// 是否在桌面 App 里运行（显示关闭行为等 App 专属设置）。Running inside the desktop app.
     is_app: bool,
-    tint_app_icon: bool,
     close_action: CloseAction,
     /// 语言偏好（`system` / `zh-CN` / `en`）。Language preference.
     language: String,
@@ -291,7 +290,6 @@ fn app_info(state: &AppState) -> AppInfo {
         accent: s.accent,
         auto_virtual_mic: s.auto_virtual_mic,
         is_app: state.hooks.on_window_action.is_some(),
-        tint_app_icon: s.tint_app_icon,
         close_action: s.close_action,
         language: s.language,
         language_effective: crate::i18n::current(),
@@ -311,7 +309,6 @@ struct SettingsRequest {
     theme_mode: Option<ThemeMode>,
     accent: Option<String>,
     auto_virtual_mic: Option<bool>,
-    tint_app_icon: Option<bool>,
     close_action: Option<CloseAction>,
     language: Option<String>,
     sound_defaults: Option<SoundDefaults>,
@@ -390,9 +387,6 @@ async fn set_settings(
         }
         if let Some(v) = req.auto_virtual_mic {
             s.auto_virtual_mic = v;
-        }
-        if let Some(v) = req.tint_app_icon {
-            s.tint_app_icon = v;
         }
         if let Some(v) = req.close_action {
             s.close_action = v;

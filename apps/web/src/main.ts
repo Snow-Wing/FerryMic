@@ -1516,7 +1516,6 @@ function renderAppInfo(info: AppInfo): void {
   $('data-dir').textContent = info.data_dir;
   const libInput = $<HTMLInputElement>('library-input');
   if (document.activeElement !== libInput) libInput.value = info.library_dir;
-  $<HTMLInputElement>('tint-toggle').checked = info.tint_app_icon;
   renderDefaults(info.sound_defaults);
   if (view === 'sites') renderSites();
   const langSelect = $<HTMLSelectElement>('language-select');
@@ -1674,13 +1673,6 @@ function setupSettings(): void {
   });
 
   // 窗口（仅 App）。Window (app only).
-  $('tint-toggle').addEventListener('change', async (ev) => {
-    try {
-      renderAppInfo(await api.setSettings({ tint_app_icon: (ev.target as HTMLInputElement).checked }));
-    } catch (e) {
-      toast(errorText(e), 'error');
-    }
-  });
   document.querySelectorAll<HTMLButtonElement>('[data-close-action]').forEach((b) =>
     b.addEventListener('click', async () => {
       try {

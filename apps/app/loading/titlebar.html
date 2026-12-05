@@ -10,6 +10,18 @@
          main window's bar uses. -->
     <title>FerryMic</title>
     <link rel="stylesheet" href="titlebar.css" />
+    <script>
+      // 主题与主题色由外壳在页面加载前注入，在这里同步套用（和主窗口的标题栏一致）。
+      // The shell injects the theme and accent before this page loads; apply them here so the
+      // preview window's bar matches the main window's.
+      (function () {
+        var chrome = window.__FERRY_CHROME__;
+        if (!chrome) return;
+        var root = document.documentElement;
+        if (chrome.theme === 'dark' || chrome.theme === 'light') root.dataset.theme = chrome.theme;
+        if (chrome.accent) root.style.setProperty('--accent', chrome.accent);
+      })();
+    </script>
   </head>
   <body>
     <div class="bar">
@@ -66,10 +78,6 @@
         const open = document.getElementById('open');
         open.title = init.openTitle;
         open.setAttribute('aria-label', init.openTitle);
-        // 主题跟主窗口一致（外壳按设置推过来；跟随系统时是空串）。Same theme as the main window.
-        if (init.theme === 'dark' || init.theme === 'light') {
-          document.documentElement.dataset.theme = init.theme;
-        }
       }
     </script>
   </body>

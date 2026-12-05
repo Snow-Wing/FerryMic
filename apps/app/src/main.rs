@@ -36,7 +36,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use soundbridge_server::{
-    CloseAction, Control, Hooks, ServerConfig, ServerInfo, Settings, ThemeMode, WindowAction,
+    CloseAction, Control, Hooks, ServerConfig, ServerInfo, Settings, SettingsStore, ThemeMode,
+    WindowAction,
 };
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
@@ -65,7 +66,6 @@ const BROWSE_SITE: &str = "browse-site";
 /// 自绘标题栏高度（逻辑像素）。Custom title bar height (logical px).
 const BAR_HEIGHT: f64 = 38.0;
 /// 默认主题色的色相（图标原图的主色）。Hue of the default accent (the icon's base hue).
-const BASE_HUE: f32 = 246.1;
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -83,13 +83,12 @@ fn main() {
                 on_settings: Some(Arc::new({
                     let h = handle.clone();
                     move |s: &Settings| {
-                        let (h2, accent, tint, mode) =
-                            (h.clone(), s.accent.clone(), s.tint_app_icon, s.theme_mode);
+                        let (h2, accent, mode) = (h.clone(), s.accent.clone(), s.theme_mode);
                         let _ = h.run_on_main_thread(move || {
-                            apply_icon(&h2, &accent, tint);
-                            // 主题可能变了：自绘标题栏跟着换。The theme may have changed: keep
-                            // the self-drawn title bars in sync.
-                            apply_chrome_theme(&h2, forced_dark(mode));
+                            apply_icon(&h2);
+                            // 主题或主题色可能变了：自绘标题栏跟着换。The theme or the accent may
+                            // have changed: keep the self-drawn title bars in sync.
+                            apply_chrome(&h2, forced_dark(mode), &accent);
                             // 语言可能变了：重建托盘菜单。The language may have changed.
                             apply_tray_menu(&h2);
                         });
@@ -120,9 +119,12 @@ fn main() {
                 })),
             };
 
-            // 1. 主窗口直接打开在启动画面上，托盘一起建好。The main window opens on the
-            //    splash page; the tray icon is created alongside it.
-            build_window(&handle)?;
+            // 1. 主窗口直接打开在启动画面上，托盘一起建好。外观先按设置读一次，启动画面和
+            //    标题栏首帧就是对的颜色。The main window opens on the splash page; the tray
+            //    icon is created alongside it. The appearance is read once up front so the
+            //    splash and the title bar are already the right colour in the first frame.
+            let (chrome_theme, chrome_accent) = startup_chrome();
+            build_window(&handle, chrome_theme, &chrome_accent)?;
             build_tray(&handle)?;
 
             // 2. 服务在后台起，就绪后记下界面地址；启动画面的动画播完才换页。
@@ -138,16 +140,14 @@ fn main() {
                         Ok(info) => {
                             main_thread.manage(info.control.clone());
                             let s = info.control.settings();
-                            apply_icon(&main_thread, &s.accent, s.tint_app_icon);
+                            apply_icon(&main_thread);
                             apply_tray_menu(&main_thread);
-                            // 主题按设置对齐：标题栏、启动画面、窗口底色一起（「跟随系统」时让
-                            // 页面自己按 prefers-color-scheme 判断，Linux 上比窗口 theme() 准）。
-                            // Align the theme with the settings: bars, splash page and the window
-                            // base colour together ("system" leaves it to the pages themselves,
-                            // which is more accurate than window.theme() on Linux).
-                            let forced = forced_dark(s.theme_mode);
-                            apply_chrome_theme(&main_thread, forced);
-                            apply_splash_theme(&main_thread, forced);
+                            // 主题 / 主题色按设置对齐（「跟随系统」时让页面自己按
+                            // prefers-color-scheme 判断，Linux 上比窗口 theme() 准）。
+                            // Align the theme and accent with the settings ("system" leaves the
+                            // theme to the pages themselves, which is more accurate than
+                            // window.theme() on Linux).
+                            apply_chrome(&main_thread, forced_dark(s.theme_mode), &s.accent);
                             match info.local_url.parse() {
                                 Ok(url) => Target::Ui(url),
                                 Err(e) => {
@@ -311,7 +311,7 @@ fn advance(app: &AppHandle, stage: Stage) {
 /// Build the main window: it holds no webview of its own — a self-drawn title bar on top and
 /// the content below (splash first, then the UI). Both are placed in whole physical pixels so
 /// the seam between them can't show a 1px gap.
-fn build_window(app: &AppHandle) -> tauri::Result<()> {
+fn build_window(app: &AppHandle, theme: Option<bool>, accent: &str) -> tauri::Result<()> {
     // 窗口比之前高一条标题栏，界面拿到的内容区尺寸就和以前一样。
     // The window is one title bar taller so the UI keeps the content size it had before.
     let window = tauri::window::WindowBuilder::new(app, MAIN)
@@ -327,11 +327,17 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     let _ = window.set_decorations(false);
 
     let (size, bar) = window_metrics(&window);
+    // 主题 + 主题色：注入到两个页面，首帧就是对的（启动画面不用等服务起来再改颜色）。
+    // Theme + accent: injected into both pages so the first frame is already correct (the
+    // splash doesn't have to wait for the service to be told its colours).
+    let dark = theme.unwrap_or_else(|| window_is_dark(app));
+    let chrome = chrome_script(theme, accent, dark);
 
     // 标题栏：本地页面，只开放拖动和三个窗口按钮的权限（capabilities/main-titlebar.json）。
     // Title bar: a local page with only dragging and the three window buttons allowed.
     window.add_child(
-        tauri::webview::WebviewBuilder::new(MAIN_BAR, WebviewUrl::App("appbar.html".into())),
+        tauri::webview::WebviewBuilder::new(MAIN_BAR, WebviewUrl::App("appbar.html".into()))
+            .initialization_script(chrome.clone()),
         PhysicalPosition::new(0, 0),
         PhysicalSize::new(size.width, bar),
     )?;
@@ -341,6 +347,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     let view =
         tauri::webview::WebviewBuilder::new(MAIN_VIEW, WebviewUrl::App("splash.html".into()))
+            .initialization_script(chrome)
             // 关闭 Tauri 的文件拖放拦截，让网页自己处理拖入导入。
             // Disable Tauri's file-drop interception so the page handles drag-in import.
             .disable_drag_drop_handler()
@@ -384,7 +391,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
 
     // 启动阶段标题栏和内容同色：窗口底色也设成界面底色，拼接处即使有 1px 也看不出来。
     // Same colour on the window base while starting up, so even a 1px seam would be invisible.
-    let _ = window.set_background_color(Some(bg_color(window_is_dark(app))));
+    let _ = window.set_background_color(Some(bg_color(dark)));
     Ok(())
 }
 
@@ -419,17 +426,21 @@ fn theme_script(forced: Option<bool>) -> &'static str {
     }
 }
 
-/// 把主题推给所有自绘标题栏（它们是独立页面，读不到界面的设置），顺便对齐窗口底色。
-/// Push the theme into the self-drawn title bars (separate documents that can't read the
-/// app's settings) and keep the window base colours in sync.
-fn apply_chrome_theme(app: &AppHandle, forced: Option<bool>) {
-    let script = theme_script(forced);
+/// 把主题和主题色推给所有自绘标题栏（它们是独立页面，读不到界面的设置），顺便对齐窗口底色。
+/// Push the theme and the accent into the self-drawn title bars (separate documents that can't
+/// read the app's settings) and keep the window base colours in sync.
+fn apply_chrome(app: &AppHandle, forced: Option<bool>, accent: &str) {
+    let dark = forced.unwrap_or_else(|| window_is_dark(app));
+    let script = format!(
+        "{}document.documentElement.style.setProperty('--accent', {});",
+        theme_script(forced),
+        js_str(&readable_accent(accent, dark))
+    );
     for label in [MAIN_BAR, BROWSE_BAR] {
         if let Some(bar) = app.get_webview(label) {
-            let _ = bar.eval(script);
+            let _ = bar.eval(&script);
         }
     }
-    let dark = forced.unwrap_or_else(|| window_is_dark(app));
     for label in [MAIN, BROWSE] {
         if let Some(window) = app.get_window(label) {
             let _ = window.set_background_color(Some(bg_color(dark)));
@@ -437,13 +448,54 @@ fn apply_chrome_theme(app: &AppHandle, forced: Option<bool>) {
     }
 }
 
-/// 启动画面也是独立页面：同样要按设置换深浅色，不然深色系统 + 浅色界面时启动画面会对不上。
-/// The splash page is a separate document too: give it the same theme, otherwise a light app
-/// on a dark system would start dark.
-fn apply_splash_theme(app: &AppHandle, forced: Option<bool>) {
-    if let Some(view) = app.get_webview(MAIN_VIEW) {
-        let _ = view.eval(theme_script(forced));
+/// 启动时读一次设置里的外观（主题 + 主题色），让启动画面和标题栏第一帧就画对。
+/// 读不到（文件不存在 / 损坏）就用默认值，绝不影响启动。
+/// Read the appearance settings once at start-up so the splash and the title bar are already
+/// right in the first frame. Missing or corrupt file → defaults; start-up is never blocked.
+fn startup_chrome() -> (Option<bool>, String) {
+    let settings = SettingsStore::load_default().get();
+    (forced_dark(settings.theme_mode), settings.accent)
+}
+
+/// 注入给页面的外观脚本：主题 + 主题色，页面首帧就能用上。
+/// Appearance script injected into a page: theme + accent, available before the first paint.
+fn chrome_script(theme: Option<bool>, accent: &str, dark: bool) -> String {
+    let mode = match theme {
+        Some(true) => "\"dark\"",
+        Some(false) => "\"light\"",
+        None => "\"\"",
+    };
+    format!(
+        "window.__FERRY_CHROME__ = {{ theme: {mode}, accent: {} }};",
+        js_str(&readable_accent(accent, dark))
+    )
+}
+
+/// 主题色如果和标题栏 / 启动画面的底色太接近（比如浅色主题配近白色），波浪和 i 点会看不见；
+/// 这时把明度往远离底色的一侧推一点，其余情况原样返回。
+/// If the accent is too close to the chrome background (a light theme with a near-white accent,
+/// say) the waves and the dot would vanish: nudge the lightness away from the background.
+/// Otherwise the colour is returned untouched.
+fn readable_accent(accent: &str, dark: bool) -> String {
+    let Some(n) = accent
+        .strip_prefix('#')
+        .and_then(|h| u32::from_str_radix(h, 16).ok())
+    else {
+        return accent.to_string();
+    };
+    let (r, g, b) = ((n >> 16) as u8, (n >> 8) as u8, n as u8);
+    let (hue, sat, light) = rgb_to_hsl(r, g, b);
+    let bg = if dark { 0.05 } else { 0.96 };
+    if (light - bg).abs() >= 0.35 {
+        return accent.to_string();
     }
+    let target = if dark {
+        light.max(0.62)
+    } else {
+        light.min(0.42)
+    };
+    let (r, g, b) = hsl_to_rgb(hue, sat, target);
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// 系统（或窗口）当前是不是深色。Is the system (or window) dark right now?
@@ -664,20 +716,19 @@ fn open_browse_window(app: &AppHandle, url: &str, name: &str) -> Result<(), Stri
         .map_err(|e| e.to_string())?;
     let _ = window.set_decorations(false);
     let (size, bar) = window_metrics(&window);
-    // 标题栏的深浅色跟主窗口一致（独立页面读不到设置，所以开机时由外壳给）。
-    // The bar follows the main window's theme (it is a separate document, so the shell
-    // hands it over at start-up).
+    // 标题栏的主题和主题色跟主窗口一致（独立页面读不到设置，所以由外壳注入）。
+    // The bar follows the main window's theme and accent (separate document, so the shell
+    // injects them).
     let forced = app
         .try_state::<Control>()
         .and_then(|c| forced_dark(c.settings().theme_mode));
-    let theme_name = match forced {
-        Some(true) => "dark",
-        Some(false) => "light",
-        None => "",
-    };
-    let _ = window.set_background_color(Some(bg_color(
-        forced.unwrap_or_else(|| window_is_dark(app)),
-    )));
+    let accent = app
+        .try_state::<Control>()
+        .map(|c| c.settings().accent)
+        .unwrap_or_else(|| Settings::default().accent);
+    let dark = forced.unwrap_or_else(|| window_is_dark(app));
+    let chrome = chrome_script(forced, &accent, dark);
+    let _ = window.set_background_color(Some(bg_color(dark)));
 
     // 标题栏：本地页面，只开放拖动和窗口按钮的权限（capabilities/preview-titlebar.json）。
     // Title bar: a local page with only drag and window-button permissions
@@ -685,12 +736,12 @@ fn open_browse_window(app: &AppHandle, url: &str, name: &str) -> Result<(), Stri
     let handle = app.clone();
     let bar_view =
         tauri::webview::WebviewBuilder::new(BROWSE_BAR, WebviewUrl::App("titlebar.html".into()))
+            .initialization_script(chrome)
             .initialization_script(format!(
-                "window.__FERRY_INIT__ = {{ title: {}, host: {}, openTitle: {}, theme: {} }};",
+                "window.__FERRY_INIT__ = {{ title: {}, host: {}, openTitle: {} }};",
                 js_str(&name),
                 js_str(&host),
                 js_str(tr_open_in_browser()),
-                js_str(theme_name)
             ))
             .on_navigation(move |url| {
                 // 「在浏览器中打开」：跳到保留地址，拦下来，用系统浏览器打开网站当前的网址。
@@ -769,11 +820,11 @@ fn open_browse_window(app: &AppHandle, url: &str, name: &str) -> Result<(), Stri
         }
     });
 
-    // 新窗口也跟随主题色图标。The new window follows the tinted icon too.
+    // 新窗口也要拿到 App 图标。The new window needs the app icon too.
     if let Some(control) = app.try_state::<Control>() {
-        let s = control.settings();
-        let (h, accent, tint) = (app.clone(), s.accent, s.tint_app_icon);
-        let _ = app.run_on_main_thread(move || apply_icon(&h, &accent, tint));
+        let _ = control;
+        let h = app.clone();
+        let _ = app.run_on_main_thread(move || apply_icon(&h));
     }
     Ok(())
 }
@@ -969,14 +1020,9 @@ fn base_icon() -> Image<'static> {
     tauri::include_image!("icons/icon.png")
 }
 
-/// 按主题色给窗口与托盘图标着色（关闭此选项时用原图）。
-/// Tint the window and tray icons with the accent (the original when disabled).
-fn apply_icon(app: &AppHandle, accent: &str, tint: bool) {
-    let icon = if tint {
-        tinted_icon(accent).unwrap_or_else(base_icon)
-    } else {
-        base_icon()
-    };
+/// 给所有窗口与托盘设上 App 图标。Give every window and the tray the app icon.
+fn apply_icon(app: &AppHandle) {
+    let icon = base_icon();
     // 主窗口与预览窗口都换。Both the main and the preview window.
     for w in app.windows().values() {
         let _ = w.set_icon(icon.clone());
@@ -984,37 +1030,6 @@ fn apply_icon(app: &AppHandle, accent: &str, tint: bool) {
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_icon(Some(icon));
     }
-}
-
-/// 把图标的色相整体旋转到主题色（白色、透明像素不变），保留原图的渐变。
-/// Rotate the icon's hue to the accent (white and transparent pixels unchanged),
-/// keeping the original gradient.
-fn tinted_icon(accent: &str) -> Option<Image<'static>> {
-    let target = hex_hue(accent)?;
-    let delta = target - BASE_HUE;
-    let base = base_icon();
-    let mut rgba = base.rgba().to_vec();
-    for px in rgba.as_chunks_mut::<4>().0 {
-        if px[3] == 0 {
-            continue;
-        }
-        let (h, s, l) = rgb_to_hsl(px[0], px[1], px[2]);
-        if s < 0.08 {
-            continue; // 白色声波柱。The white bars.
-        }
-        let (r, g, b) = hsl_to_rgb((h + delta).rem_euclid(360.0), s, l);
-        px[0] = r;
-        px[1] = g;
-        px[2] = b;
-    }
-    Some(Image::new_owned(rgba, base.width(), base.height()))
-}
-
-/// `#rrggbb` 的色相（度）。Hue of `#rrggbb` in degrees.
-fn hex_hue(hex: &str) -> Option<f32> {
-    let n = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
-    let (h, _, _) = rgb_to_hsl((n >> 16) as u8, (n >> 8) as u8, n as u8);
-    Some(h)
 }
 
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
@@ -1099,8 +1114,19 @@ mod tests {
     #[test]
     fn hue_round_trip() {
         let (h, s, l) = rgb_to_hsl(0x7b, 0x6c, 0xff);
-        assert!((h - BASE_HUE).abs() < 0.5, "h={h}");
+        assert!((h - 246.1).abs() < 0.5, "h={h}");
         assert_eq!(hsl_to_rgb(h, s, l), (0x7b, 0x6c, 0xff));
-        assert!((hex_hue("#22c55e").unwrap() - 142.1).abs() < 1.0);
+    }
+
+    #[test]
+    fn accent_near_background_is_nudged() {
+        // 深色主题下近黑的主题色会被提亮，正常的颜色原样返回，非法值不改。
+        // A near-black accent on the dark theme gets lightened; a normal colour and an invalid
+        // value pass through untouched.
+        let nudged = readable_accent("#0a0a0a", true);
+        assert_ne!(nudged, "#0a0a0a");
+        assert_eq!(nudged.len(), 7);
+        assert_eq!(readable_accent("#7b6cff", true), "#7b6cff");
+        assert_eq!(readable_accent("not-a-colour", true), "not-a-colour");
     }
 }

@@ -87,14 +87,18 @@ html[data-phase='splash'] .bar {
   padding: 0 12px;
 }
 
+/* 左边的波浪图标和字标比正文略大一点，和右侧 24px 的三键图标取得平衡。
+   The wave icon and the wordmark run slightly larger than body text so they balance the 24px
+   window buttons on the right. */
 .logo {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   color: var(--accent);
 }
 
 .title {
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -122,12 +126,17 @@ button:hover {
   background: var(--hover);
 }
 
+/* 窗口按钮的图标：24px 的盒子配 24 的 viewBox（1:1），笔画 1.1px，比系统标题栏细一点，
+   比原先 16px 盒子的 0.93px 明显、但不会显得笨重。栏高、按钮宽都不变。
+   Window button glyphs: a 24px box on a 24 viewBox (1:1) with 1.1px strokes — thinner than a
+   system title bar, clearly visible where the old 16px box only gave 0.93px, without the heavy
+   look. The bar height and button width stay the same. */
 button svg {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.4;
+  stroke-width: 1.1;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

@@ -13,31 +13,33 @@
     <style>
       /* 与 apps/web/src/style.css 的 --bg 一致（深色 #0d0e12 / 浅色 #f4f5f8）。
          启动时外壳会按设置推 data-theme（跟随系统时删掉，退回下面的媒体查询）。
+         波浪和 i 点用 --accent（主题色，外壳在启动前注入），字标用 --ink 保持黑白。
          Same --bg as apps/web/src/style.css (dark #0d0e12 / light #f4f5f8); the shell pushes
-         data-theme from the settings and removes it in "follow system" mode. */
+         data-theme from the settings and removes it in "follow system" mode. The waves and the
+         dot use --accent (injected by the shell before start-up), the wordmark stays neutral. */
       :root {
         color-scheme: dark;
         --bg: #0d0e12;
-        --logo: url(splash/logo-dark.png);
-        --dot: #a873fb;
+        --ink: #ffffff;
+        --accent: #7b6cff;
         --logo-width: 400px;
       }
       @media (prefers-color-scheme: light) {
-        :root {
+        :root:not([data-theme='dark']) {
           color-scheme: light;
           --bg: #f4f5f8;
-          --logo: url(splash/logo-light.png);
+          --ink: #000000;
         }
       }
       :root[data-theme='dark'] {
         color-scheme: dark;
         --bg: #0d0e12;
-        --logo: url(splash/logo-dark.png);
+        --ink: #ffffff;
       }
       :root[data-theme='light'] {
         color-scheme: light;
         --bg: #f4f5f8;
-        --logo: url(splash/logo-light.png);
+        --ink: #000000;
       }
 
       html,
@@ -56,26 +58,45 @@
         user-select: none;
       }
 
-      /* logo 图本身带透明通道（背景抠掉了），所以直接放在窗口底色上，没有黑框白框。
+      /* logo 拆成两层上色：波浪（跟主题色）和字标（黑白），两张 alpha 遮罩的形状来自原图，
+         所以任何主题色下字形都是原来的美术；i 的点还是单独画，颜色也跟主题色。
          盒子比例就是原图 1152×220，点的位置与直径都按盒子的百分比摆。
-         The image has a transparent background, so it sits straight on the window colour with
-         no box around it. The box keeps the 1152×220 ratio and the dot is placed by
-         percentages of it. */
+          The logo is painted in two masked layers — waves in the accent, wordmark neutral — so
+          the artwork keeps its shape at any accent colour. The dot of the "i" is separate and
+          follows the accent too. The box keeps the 1152×220 ratio and the dot is placed by
+          percentages of it. */
       .logo {
         position: relative;
         width: var(--logo-width);
         aspect-ratio: 1152 / 220;
-        background-image: var(--logo);
-        background-size: 100% 100%;
-        background-repeat: no-repeat;
         opacity: 0;
         animation: logo-in 0.3s cubic-bezier(0.22, 0.7, 0.3, 1) 0.02s forwards;
       }
+      .layer {
+        position: absolute;
+        inset: 0;
+        -webkit-mask-repeat: no-repeat;
+        -webkit-mask-size: 100% 100%;
+        -webkit-mask-position: center;
+        mask-repeat: no-repeat;
+        mask-size: 100% 100%;
+        mask-position: center;
+      }
+      .waves {
+        background-color: var(--accent);
+        -webkit-mask-image: url(splash/waves.png);
+        mask-image: url(splash/waves.png);
+      }
+      .word {
+        background-color: var(--ink);
+        -webkit-mask-image: url(splash/word.png);
+        mask-image: url(splash/word.png);
+      }
 
       /* 图上把 i 的点挖掉了，这里画那颗点：中心 88.194% / 13.636%，直径是 logo 宽的 2.7778%
-         （原图 32/1152）。
+         （原图 32/1152），颜色跟随主题色。
          The image has the "i" dot removed; draw it here: centre 88.194% / 13.636%, sized
-         2.7778% of the logo width (32/1152 in the original). */
+         2.7778% of the logo width (32/1152 in the original), coloured by the accent. */
       .dot {
         position: absolute;
         left: 88.19444%;
@@ -83,7 +104,7 @@
         width: 2.77778%;
         aspect-ratio: 1;
         border-radius: 50%;
-        background: var(--dot);
+        background: var(--accent);
         transform: translate(-50%, -50%);
         will-change: transform;
         animation: dot-hop 1.05s linear 0.24s both;
@@ -151,9 +172,26 @@
         }
       }
     </style>
+    <script>
+      // 主题与主题色由外壳在页面加载前注入（见 main.rs 的 initialization_script），
+      // 在这里同步套用，第一帧就是对的。
+      // The shell injects the theme and accent before this page loads; apply them here so the
+      // very first frame is already correct.
+      (function () {
+        var chrome = window.__FERRY_CHROME__;
+        if (!chrome) return;
+        var root = document.documentElement;
+        if (chrome.theme === 'dark' || chrome.theme === 'light') root.dataset.theme = chrome.theme;
+        if (chrome.accent) root.style.setProperty('--accent', chrome.accent);
+      })();
+    </script>
   </head>
   <body>
-    <div class="logo" role="img" aria-label="FerryMic"><i class="dot"></i></div>
+    <div class="logo" role="img" aria-label="FerryMic">
+      <i class="layer waves"></i>
+      <i class="layer word"></i>
+      <i class="dot"></i>
+    </div>
     <script>
       (function () {
         // 动画播完就跳到保留地址，外壳在导航回调里接住它（.invalid 永远不会解析）。

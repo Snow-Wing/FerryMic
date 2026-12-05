@@ -134,7 +134,6 @@ export interface AppInfo {
   auto_virtual_mic: boolean;
   /** 是否在桌面 App 里运行。Running inside the desktop app. */
   is_app: boolean;
-  tint_app_icon: boolean;
   close_action: CloseAction;
   /** 语言偏好。Language preference. */
   language: 'system' | 'zh-CN' | 'en';
@@ -175,7 +174,6 @@ export interface SettingsPatch {
   theme_mode?: ThemeMode;
   accent?: string;
   auto_virtual_mic?: boolean;
-  tint_app_icon?: boolean;
   close_action?: CloseAction;
   language?: 'system' | 'zh-CN' | 'en';
   sound_defaults?: SoundDefaults;

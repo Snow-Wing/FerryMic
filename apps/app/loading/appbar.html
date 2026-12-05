@@ -15,6 +15,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FerryMic</title>
     <link rel="stylesheet" href="titlebar.css" />
+    <script>
+      // 主题与主题色由外壳在页面加载前注入（main.rs 的 initialization_script），在这里同步套用，
+      // 标题栏第一帧就是对的颜色（波浪图标跟主题色，FerryMic 字样仍用主题前景色）。
+      // The shell injects the theme and accent before this page loads; apply them here so the bar
+      // is already correct in the first frame (the wave icon follows the accent, the wordmark
+      // keeps the theme's text colour).
+      (function () {
+        var chrome = window.__FERRY_CHROME__;
+        if (!chrome) return;
+        var root = document.documentElement;
+        if (chrome.theme === 'dark' || chrome.theme === 'light') root.dataset.theme = chrome.theme;
+        if (chrome.accent) root.style.setProperty('--accent', chrome.accent);
+      })();
+    </script>
   </head>
   <body>
     <div class="bar" id="bar">
@@ -51,8 +65,8 @@
 
         const ICON_MAX = '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1" /></svg>';
         const ICON_RESTORE =
-          '<svg viewBox="0 0 24 24"><rect x="6.5" y="9" width="8.5" height="8.5" rx="1" />' +
-          '<path d="M9 9V6.5h8.5V15" /></svg>';
+          '<svg viewBox="0 0 24 24"><rect x="6" y="8.5" width="10" height="10" rx="1" />' +
+          '<path d="M9 8.5V6h9v9" /></svg>';
 
         min.onclick = () => invoke('plugin:window|minimize');
         max.onclick = () => invoke('plugin:window|toggle_maximize');
@@ -84,13 +98,9 @@
         setInterval(sync, 700);
         sync();
 
-        // 主题：外壳会在服务就绪后按设置推 data-theme（跟随系统时删掉，退回媒体查询）。
-        // The shell pushes data-theme once settings are known; in "system" mode it removes it
-        // and the media query takes over.
-        const init = window.__FERRY_INIT__;
-        if (init && (init.theme === 'dark' || init.theme === 'light')) {
-          document.documentElement.dataset.theme = init.theme;
-        }
+        // 主题 / 主题色由 <head> 里那段脚本按外壳注入的值套用；运行时改设置时外壳会再推一次。
+        // The head script applies the injected theme and accent; the shell pushes again whenever
+        // the settings change at runtime.
       })();
     </script>
   </body>

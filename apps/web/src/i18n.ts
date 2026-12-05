@@ -151,7 +151,6 @@ const EN: Record<string, string> = {
   浅色: 'Light',
   自定义颜色: 'Custom colour',
   '主题色用于按钮、播放中的高亮与进度条。': 'The accent colour is used for buttons, the playing highlight and progress bars.',
-  '任务栏 / 托盘图标也跟随主题色': 'Taskbar / tray icon follows the accent colour too',
   紫: 'Violet',
   蓝: 'Blue',
   青: 'Teal',

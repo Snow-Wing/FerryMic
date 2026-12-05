@@ -142,8 +142,6 @@ pub struct Settings {
     pub theme_mode: ThemeMode,
     /// 主题色（`#rrggbb`）。Accent colour (`#rrggbb`).
     pub accent: String,
-    /// App 图标（任务栏 / 托盘）跟随主题色。App icon (taskbar / tray) follows the accent.
-    pub tint_app_icon: bool,
     /// 关闭窗口时的行为。What closing the window does.
     pub close_action: CloseAction,
     /// 界面语言：`system`（跟随系统）/ `zh-CN` / `en`。
@@ -173,7 +171,6 @@ impl Default for Settings {
             library_dir: None,
             theme_mode: ThemeMode::System,
             accent: DEFAULT_ACCENT.into(),
-            tint_app_icon: true,
             close_action: CloseAction::Ask,
             language: "system".into(),
             auto_virtual_mic: true,

@@ -61,6 +61,20 @@ Every push to `main` and every PR runs `.github/workflows/ci.yml`: formatting, c
 
 ## Changelog
 
+### v0.1.3
+
+- 🎨 **The title bar and the splash follow the accent colour**: the wave icon next to the wordmark, the
+  waves in the splash and the dot of the "i" now all use the accent from Settings → Appearance, for the
+  seven presets and for custom colours alike. The settings are read once at start-up, so **the first
+  frame of the next launch already has the colour you picked** instead of waiting for the service. The
+  wordmark itself stays black / white.
+- 🔍 **Bigger window buttons**: the minimize / maximize / close glyphs went from a 16px box (~7px
+  strokes) to a 26px box (~12px), close to the weight of a system title bar. The bar height, button
+  width and hover areas are unchanged, and the "restore" glyph was adjusted to match.
+- 🛡️ If the accent is very close to the background (light theme with a near-white accent, say), the
+  chrome nudges its lightness away from the background so the icons stay visible; otherwise the colour
+  is used as-is.
+
 ### v0.1.2
 
 - ✨ **Self-drawn title bar (same on Windows and Linux)**: neither the main window nor the sound-site

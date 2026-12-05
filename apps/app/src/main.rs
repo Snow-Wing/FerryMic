@@ -36,19 +36,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use soundbridge_server::{
-    CloseAction, Control, Hooks, ServerConfig, ServerInfo, Settings, WindowAction,
+    CloseAction, Control, Hooks, ServerConfig, ServerInfo, Settings, ThemeMode, WindowAction,
 };
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{Color, DownloadEvent};
-use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent,
-};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WindowEvent};
 
 /// 主窗口标签。Main window label.
 const MAIN: &str = "main";
+/// 主窗口里那条自绘标题栏的 webview 标签。The self-drawn title bar webview inside the main window.
+const MAIN_BAR: &str = "main-bar";
+/// 主窗口里放内容（启动画面 → 界面）的 webview 标签。
+/// The webview that holds the content (splash → UI) inside the main window.
+const MAIN_VIEW: &str = "main-view";
 /// 启动画面动画播完后跳转的保留地址（`.invalid` 永不解析，导航会被外壳拦下）。
 /// Reserved host the splash navigates to once its animation is over (`.invalid` never
 /// resolves, and the shell intercepts the navigation).
@@ -81,9 +83,13 @@ fn main() {
                 on_settings: Some(Arc::new({
                     let h = handle.clone();
                     move |s: &Settings| {
-                        let (h2, accent, tint) = (h.clone(), s.accent.clone(), s.tint_app_icon);
+                        let (h2, accent, tint, mode) =
+                            (h.clone(), s.accent.clone(), s.tint_app_icon, s.theme_mode);
                         let _ = h.run_on_main_thread(move || {
                             apply_icon(&h2, &accent, tint);
+                            // 主题可能变了：自绘标题栏跟着换。The theme may have changed: keep
+                            // the self-drawn title bars in sync.
+                            apply_chrome_theme(&h2, forced_dark(mode));
                             // 语言可能变了：重建托盘菜单。The language may have changed.
                             apply_tray_menu(&h2);
                         });
@@ -134,6 +140,14 @@ fn main() {
                             let s = info.control.settings();
                             apply_icon(&main_thread, &s.accent, s.tint_app_icon);
                             apply_tray_menu(&main_thread);
+                            // 主题按设置对齐：标题栏、启动画面、窗口底色一起（「跟随系统」时让
+                            // 页面自己按 prefers-color-scheme 判断，Linux 上比窗口 theme() 准）。
+                            // Align the theme with the settings: bars, splash page and the window
+                            // base colour together ("system" leaves it to the pages themselves,
+                            // which is more accurate than window.theme() on Linux).
+                            let forced = forced_dark(s.theme_mode);
+                            apply_chrome_theme(&main_thread, forced);
+                            apply_splash_theme(&main_thread, forced);
                             match info.local_url.parse() {
                                 Ok(url) => Target::Ui(url),
                                 Err(e) => {
@@ -199,7 +213,7 @@ fn main() {
 
 /// 显示并聚焦主窗口。Show and focus the main window.
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(MAIN) {
+    if let Some(w) = app.get_window(MAIN) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -209,7 +223,7 @@ fn show_main(app: &AppHandle) {
 /// 隐藏主窗口（音效与快捷键继续工作，托盘里可再打开）。
 /// Hide the main window (sounds and hotkeys keep working; reopen from the tray).
 fn hide_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(MAIN) {
+    if let Some(w) = app.get_window(MAIN) {
         let _ = w.hide();
     }
 }
@@ -266,12 +280,17 @@ fn advance(app: &AppHandle, stage: Stage) {
     let Some(target) = target else {
         return; // 服务还没起来。The service is not up yet.
     };
-    let Some(main) = app.get_webview_window(MAIN) else {
+    let Some(view) = app.get_webview(MAIN_VIEW) else {
         return;
     };
+    // 标题栏从「启动画面」形态切到「界面」形态：下边线出现，和界面区分开。
+    // Flip the title bar from the splash look to the UI look: the divider appears.
+    if let Some(bar) = app.get_webview(MAIN_BAR) {
+        let _ = bar.eval("document.documentElement.dataset.phase = \"ui\";");
+    }
     match target {
         Target::Ui(url) => {
-            if let Err(e) = main.navigate(url) {
+            if let Err(e) = view.navigate(url) {
                 log::error!("无法切换到主界面 can't switch to the UI: {e}");
             }
         }
@@ -279,7 +298,7 @@ fn advance(app: &AppHandle, stage: Stage) {
         // Navigate by a relative address: the asset protocol resolves it, so no platform
         // specific tauri:// URL has to be built here.
         Target::Error(msg) => {
-            let _ = main.eval(format!(
+            let _ = view.eval(format!(
                 "location.replace(\"index.html?error={}\")",
                 error_query(&msg)
             ));
@@ -287,47 +306,274 @@ fn advance(app: &AppHandle, stage: Stage) {
     }
 }
 
-/// 建主窗口：直接打开在启动画面上，服务就绪且动画播完后换成界面。
-/// Build the main window: it opens on the splash page and is swapped to the UI once the
-/// service is ready and the animation is over.
+/// 建主窗口：窗口本身不带 webview——上面一条自绘标题栏，下面是内容（先启动画面，后界面）。
+/// 两条 webview 的位置和大小都按**物理像素**取整，拼接处不会出现 1px 的缝。
+/// Build the main window: it holds no webview of its own — a self-drawn title bar on top and
+/// the content below (splash first, then the UI). Both are placed in whole physical pixels so
+/// the seam between them can't show a 1px gap.
 fn build_window(app: &AppHandle) -> tauri::Result<()> {
-    // 和界面同色（apps/web/src/style.css 的 --bg），第一帧就不会闪别的颜色。
-    // Same colour the UI uses (--bg in apps/web/src/style.css) so the first frame is already
-    // the right one.
-    let dark = Color(13, 14, 18, 255);
-    let light = Color(244, 245, 248, 255);
-    let handle = app.clone();
-    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("splash.html".into()))
+    // 窗口比之前高一条标题栏，界面拿到的内容区尺寸就和以前一样。
+    // The window is one title bar taller so the UI keeps the content size it had before.
+    let window = tauri::window::WindowBuilder::new(app, MAIN)
         .title("FerryMic")
-        .inner_size(1080.0, 700.0)
-        .min_inner_size(760.0, 520.0)
+        .inner_size(1080.0, 700.0 + BAR_HEIGHT)
+        .min_inner_size(760.0, 520.0 + BAR_HEIGHT)
         .center()
-        .background_color(dark)
-        // 关闭 Tauri 的文件拖放拦截，让网页自己处理拖入导入。
-        // Disable Tauri's file-drop interception so the page handles drag-in import.
-        .disable_drag_drop_handler()
-        .on_navigation(move |url| {
-            // 动画播完时页面跳到保留地址：拦下它，记下「动画结束」。
-            // The page navigates to a reserved host when its animation is over: intercept it
-            // and record "animation done". Everything else (the UI, the error page) passes.
-            if url.host_str() != Some(SPLASH_DONE_HOST) {
-                return true;
-            }
-            // 换页不在网页事件里做。The swap is kept out of the webview event.
-            let h = handle.clone();
-            std::thread::spawn(move || {
-                let main_thread = h.clone();
-                let _ = h.run_on_main_thread(move || advance(&main_thread, Stage::Anim));
-            });
-            false
-        })
+        .decorations(false)
+        .shadow(true)
+        .resizable(true)
         .build()?;
+    // 个别窗口管理器会把边框加回来，再明确说一次。Some window managers add the frame back.
+    let _ = window.set_decorations(false);
 
-    // 窗口底色换成系统对应的那个色，深色 / 浅色系统上都不会闪一帧。
-    // Switch the base colour to the system's, so neither a dark nor a light system flashes.
-    let dark_theme = matches!(window.theme(), Ok(tauri::Theme::Dark));
-    let _ = window.set_background_color(Some(if dark_theme { dark } else { light }));
+    let (size, bar) = window_metrics(&window);
+
+    // 标题栏：本地页面，只开放拖动和三个窗口按钮的权限（capabilities/main-titlebar.json）。
+    // Title bar: a local page with only dragging and the three window buttons allowed.
+    window.add_child(
+        tauri::webview::WebviewBuilder::new(MAIN_BAR, WebviewUrl::App("appbar.html".into())),
+        PhysicalPosition::new(0, 0),
+        PhysicalSize::new(size.width, bar),
+    )?;
+
+    // 内容：先打开启动画面；动画播完由 advance() 换成界面。
+    // Content: opens on the splash; advance() swaps in the UI when the animation is over.
+    let handle = app.clone();
+    let view =
+        tauri::webview::WebviewBuilder::new(MAIN_VIEW, WebviewUrl::App("splash.html".into()))
+            // 关闭 Tauri 的文件拖放拦截，让网页自己处理拖入导入。
+            // Disable Tauri's file-drop interception so the page handles drag-in import.
+            .disable_drag_drop_handler()
+            .on_navigation(move |url| {
+                // 动画播完时页面跳到保留地址：拦下它，记下「动画结束」。
+                // The page navigates to a reserved host when its animation is over: intercept it and
+                // record "animation done". Everything else (the UI, the error page) passes.
+                if url.host_str() != Some(SPLASH_DONE_HOST) {
+                    return true;
+                }
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    let main_thread = h.clone();
+                    let _ = h.run_on_main_thread(move || advance(&main_thread, Stage::Anim));
+                });
+                false
+            });
+    window.add_child(
+        view,
+        PhysicalPosition::new(0, bar as i32),
+        PhysicalSize::new(size.width, size.height.saturating_sub(bar).max(1)),
+    )?;
+    // 先摆一次（Windows 上按绝对位置放；Linux 上按 GTK 的尺寸请求钉高度，并在窗口映射后补钉）。
+    // Lay out once (absolute placement on Windows; on Linux pin the heights the GTK way and
+    // re-pin after the window is mapped).
+    #[cfg(target_os = "linux")]
+    linux_pin_requested(app, MAIN, MAIN_BAR, MAIN_VIEW, (1080.0, 700.0 + BAR_HEIGHT));
+    #[cfg(not(target_os = "linux"))]
+    layout_split(app, MAIN, MAIN_BAR, MAIN_VIEW);
+    // 窗口缩放 / 换 DPI 时重新摆放两条 webview（高 DPI 下按物理像素重算）。
+    // Re-lay the two webviews out on resize / DPI change (recomputed in physical pixels).
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            layout_split(&handle, MAIN, MAIN_BAR, MAIN_VIEW);
+        }
+    });
+
+    // 启动阶段标题栏和内容同色：窗口底色也设成界面底色，拼接处即使有 1px 也看不出来。
+    // Same colour on the window base while starting up, so even a 1px seam would be invisible.
+    let _ = window.set_background_color(Some(bg_color(window_is_dark(app))));
     Ok(())
+}
+
+/// 界面底色（和 `apps/web/src/style.css` 的 `--bg` 一致）。
+/// The UI's base colour (same as `--bg` in apps/web/src/style.css).
+fn bg_color(dark: bool) -> Color {
+    if dark {
+        Color(13, 14, 18, 255)
+    } else {
+        Color(244, 245, 248, 255)
+    }
+}
+
+/// 设置里的主题模式 → 强制深浅；「跟随系统」返回 `None`（由页面自己按
+/// `prefers-color-scheme` 判断，Linux 上比窗口的 `theme()` 可靠）。
+/// The settings' theme mode: `Some(dark)` when forced, `None` for "follow the system" (the
+/// pages then use `prefers-color-scheme`, which is more reliable than `theme()` on Linux).
+fn forced_dark(mode: ThemeMode) -> Option<bool> {
+    match mode {
+        ThemeMode::Dark => Some(true),
+        ThemeMode::Light => Some(false),
+        ThemeMode::System => None,
+    }
+}
+
+/// 推给标题栏页面的脚本。Script pushed into a title-bar page.
+fn theme_script(forced: Option<bool>) -> &'static str {
+    match forced {
+        Some(true) => "document.documentElement.dataset.theme = \"dark\";",
+        Some(false) => "document.documentElement.dataset.theme = \"light\";",
+        None => "delete document.documentElement.dataset.theme;",
+    }
+}
+
+/// 把主题推给所有自绘标题栏（它们是独立页面，读不到界面的设置），顺便对齐窗口底色。
+/// Push the theme into the self-drawn title bars (separate documents that can't read the
+/// app's settings) and keep the window base colours in sync.
+fn apply_chrome_theme(app: &AppHandle, forced: Option<bool>) {
+    let script = theme_script(forced);
+    for label in [MAIN_BAR, BROWSE_BAR] {
+        if let Some(bar) = app.get_webview(label) {
+            let _ = bar.eval(script);
+        }
+    }
+    let dark = forced.unwrap_or_else(|| window_is_dark(app));
+    for label in [MAIN, BROWSE] {
+        if let Some(window) = app.get_window(label) {
+            let _ = window.set_background_color(Some(bg_color(dark)));
+        }
+    }
+}
+
+/// 启动画面也是独立页面：同样要按设置换深浅色，不然深色系统 + 浅色界面时启动画面会对不上。
+/// The splash page is a separate document too: give it the same theme, otherwise a light app
+/// on a dark system would start dark.
+fn apply_splash_theme(app: &AppHandle, forced: Option<bool>) {
+    if let Some(view) = app.get_webview(MAIN_VIEW) {
+        let _ = view.eval(theme_script(forced));
+    }
+}
+
+/// 系统（或窗口）当前是不是深色。Is the system (or window) dark right now?
+fn window_is_dark(app: &AppHandle) -> bool {
+    app.get_window(MAIN)
+        .and_then(|w| w.theme().ok())
+        .map(|t| matches!(t, tauri::Theme::Dark))
+        .unwrap_or(false)
+}
+
+/// 内容区尺寸（物理像素）+ 标题栏高度（物理像素）。
+/// 高度按 DPI 取整：两条 webview 正好首尾相接，不会留缝也不会重叠（Linux 分数缩放时尤其重要）。
+/// Client size and title-bar height in physical pixels. The height is rounded so the two
+/// webviews meet exactly — no gap, no overlap (matters on Linux with fractional scaling).
+fn window_metrics(window: &tauri::Window) -> (PhysicalSize<u32>, u32) {
+    let size = window.inner_size().unwrap_or(PhysicalSize::new(1080, 700));
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let bar = ((BAR_HEIGHT * scale).round() as u32).clamp(1, size.height.max(1));
+    (size, bar)
+}
+
+/// 按当前尺寸摆放标题栏与内容（两个窗口共用：主窗口、音效资源预览窗口）。
+/// Lay the title bar and the content out for the current size (shared by the main window and
+/// the sound-site preview window).
+fn layout_split(app: &AppHandle, window_label: &str, bar_label: &str, content_label: &str) {
+    let Some(window) = app.get_window(window_label) else {
+        return;
+    };
+    let (size, bar) = window_metrics(&window);
+
+    // Linux：两条 webview 在窗口的垂直 GtkBox 里，位置和尺寸由 box 分配，`set_position /
+    // set_size` 不起作用——box 只看每个子组件的「尺寸请求」，所以两条都按算好的高度钉死，
+    // 窗口高度变化时再重钉一次。这也是 Linux 上标题栏被撑成半屏的根因。
+    // On Linux both webviews sit in the window's vertical GtkBox, which ignores position/size
+    // calls and only honours each child's size request, so pin both heights and re-pin them on
+    // every height change. This is what used to make the title bar take half the window.
+    #[cfg(target_os = "linux")]
+    {
+        let content = size.height.saturating_sub(bar).max(1);
+        pin_linux(app, bar_label, content_label, bar, content);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Some(b) = app.get_webview(bar_label) {
+            let _ = b.set_position(PhysicalPosition::new(0, 0));
+            let _ = b.set_size(PhysicalSize::new(size.width, bar));
+        }
+        if let Some(c) = app.get_webview(content_label) {
+            let _ = c.set_position(PhysicalPosition::new(0, bar as i32));
+            let _ = c.set_size(PhysicalSize::new(
+                size.width,
+                size.height.saturating_sub(bar).max(1),
+            ));
+        }
+    }
+}
+
+/// Linux 专用：把两条 webview 的高度按物理像素钉死（GtkBox 只看尺寸请求）。
+/// 必须在主线程调用（GTK 只能在主线程碰）。
+/// Linux only: pin both webview heights in whole physical pixels (the GtkBox only honours size
+/// requests). Must run on the main thread — GTK may only be touched there.
+#[cfg(target_os = "linux")]
+fn pin_linux(app: &AppHandle, bar_label: &str, content_label: &str, bar: u32, content: u32) {
+    use gtk::prelude::*;
+
+    if let Some(b) = app.get_webview(bar_label) {
+        let _ = b.with_webview(move |w| {
+            let widget = w.inner().upcast::<gtk::Widget>();
+            widget.set_hexpand(true);
+            widget.set_vexpand(false);
+            widget.set_valign(gtk::Align::Start);
+            widget.set_size_request(-1, bar as i32);
+        });
+    }
+    if let Some(c) = app.get_webview(content_label) {
+        let _ = c.with_webview(move |w| {
+            let widget = w.inner().upcast::<gtk::Widget>();
+            widget.set_hexpand(true);
+            widget.set_vexpand(false);
+            widget.set_valign(gtk::Align::Start);
+            widget.set_size_request(-1, content as i32);
+        });
+    }
+}
+
+/// Linux 专用：新窗口刚建好时先按「请求的尺寸」钉一次，再在窗口映射后补钉两次。
+/// 有的窗口管理器不发 Resized（音效资源预览窗口就遇到过），只靠 resize 事件的话标题栏会
+/// 停在 GtkBox 平分的半屏高。
+/// Linux only: pin with the requested size right after the window is built, then re-pin twice
+/// once it is mapped. Some window managers never send Resized for such a window (the sound-site
+/// preview window was one), which left the bar at the GtkBox's half-window height.
+#[cfg(target_os = "linux")]
+fn linux_pin_requested(
+    app: &AppHandle,
+    window_label: &str,
+    bar_label: &str,
+    content_label: &str,
+    logical: (f64, f64),
+) {
+    let scale = app
+        .get_window(window_label)
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+    let bar = (BAR_HEIGHT * scale).round().max(1.0) as u32;
+    let height = (logical.1 * scale).round().max(bar as f64 + 1.0) as u32;
+    pin_linux(app, bar_label, content_label, bar, height - bar);
+
+    let (a, wl, bl, cl) = (
+        app.clone(),
+        window_label.to_string(),
+        bar_label.to_string(),
+        content_label.to_string(),
+    );
+    std::thread::spawn(move || {
+        // 窗口映射、窗口管理器摆好位置之后各补一次。Once after mapping, once after the WM
+        // has placed the window.
+        for ms in [150u64, 600] {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            let a2 = a.clone();
+            let (wl2, bl2, cl2) = (wl.clone(), bl.clone(), cl.clone());
+            let _ = a.run_on_main_thread(move || {
+                let Some(w) = a2.get_window(&wl2) else {
+                    return;
+                };
+                let (size, bar) = window_metrics(&w);
+                pin_linux(&a2, &bl2, &cl2, bar, size.height.saturating_sub(bar).max(1));
+            });
+        }
+    });
 }
 
 /// 把错误信息转成查询参数里安全的字符。Turn the message into characters safe for a query
@@ -416,19 +662,35 @@ fn open_browse_window(app: &AppHandle, url: &str, name: &str) -> Result<(), Stri
         .decorations(false)
         .build()
         .map_err(|e| e.to_string())?;
-    let (width, height) = logical_size(&window);
+    let _ = window.set_decorations(false);
+    let (size, bar) = window_metrics(&window);
+    // 标题栏的深浅色跟主窗口一致（独立页面读不到设置，所以开机时由外壳给）。
+    // The bar follows the main window's theme (it is a separate document, so the shell
+    // hands it over at start-up).
+    let forced = app
+        .try_state::<Control>()
+        .and_then(|c| forced_dark(c.settings().theme_mode));
+    let theme_name = match forced {
+        Some(true) => "dark",
+        Some(false) => "light",
+        None => "",
+    };
+    let _ = window.set_background_color(Some(bg_color(
+        forced.unwrap_or_else(|| window_is_dark(app)),
+    )));
 
     // 标题栏：本地页面，只开放拖动和窗口按钮的权限（capabilities/preview-titlebar.json）。
     // Title bar: a local page with only drag and window-button permissions
     // (capabilities/preview-titlebar.json).
     let handle = app.clone();
-    let bar =
+    let bar_view =
         tauri::webview::WebviewBuilder::new(BROWSE_BAR, WebviewUrl::App("titlebar.html".into()))
             .initialization_script(format!(
-                "window.__FERRY_INIT__ = {{ title: {}, host: {}, openTitle: {} }};",
+                "window.__FERRY_INIT__ = {{ title: {}, host: {}, openTitle: {}, theme: {} }};",
                 js_str(&name),
                 js_str(&host),
-                js_str(tr_open_in_browser())
+                js_str(tr_open_in_browser()),
+                js_str(theme_name)
             ))
             .on_navigation(move |url| {
                 // 「在浏览器中打开」：跳到保留地址，拦下来，用系统浏览器打开网站当前的网址。
@@ -454,9 +716,9 @@ fn open_browse_window(app: &AppHandle, url: &str, name: &str) -> Result<(), Stri
             });
     window
         .add_child(
-            bar,
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(width, BAR_HEIGHT),
+            bar_view,
+            PhysicalPosition::new(0, 0),
+            PhysicalSize::new(size.width, bar),
         )
         .map_err(|e| e.to_string())?;
 
@@ -481,17 +743,29 @@ fn open_browse_window(app: &AppHandle, url: &str, name: &str) -> Result<(), Stri
     window
         .add_child(
             site,
-            LogicalPosition::new(0.0, BAR_HEIGHT),
-            LogicalSize::new(width, (height - BAR_HEIGHT).max(1.0)),
+            PhysicalPosition::new(0, bar as i32),
+            PhysicalSize::new(size.width, size.height.saturating_sub(bar).max(1)),
         )
         .map_err(|e| e.to_string())?;
+    // 先摆一次（Windows 绝对定位；Linux 按 GTK 尺寸请求钉高度并在映射后补钉——这个窗口在
+    // 真机上不发 Resized，只靠事件会停在半屏）。
+    // Lay out once (absolute on Windows; on Linux pin the heights the GTK way and re-pin after
+    // mapping — this window doesn't get a Resized on real hardware and stayed at half height).
+    #[cfg(target_os = "linux")]
+    linux_pin_requested(app, BROWSE, BROWSE_BAR, BROWSE_SITE, (1100.0, 760.0));
+    #[cfg(not(target_os = "linux"))]
+    layout_split(app, BROWSE, BROWSE_BAR, BROWSE_SITE);
 
-    // 窗口大小变化时，标题栏宽度跟着变、网站填满其余部分。
-    // On resize the title bar follows the width and the site fills the rest.
+    // 窗口大小变化时，标题栏宽度跟着变、网站填满其余部分（换成界面那一套物理像素布局）。
+    // On resize the title bar follows the width and the site fills the rest (the same
+    // physical-pixel layout the main window uses).
     let handle = app.clone();
     window.on_window_event(move |event| {
-        if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
-            layout_browse_window(&handle);
+        if matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            layout_split(&handle, BROWSE, BROWSE_BAR, BROWSE_SITE);
         }
     });
 
@@ -502,34 +776,6 @@ fn open_browse_window(app: &AppHandle, url: &str, name: &str) -> Result<(), Stri
         let _ = app.run_on_main_thread(move || apply_icon(&h, &accent, tint));
     }
     Ok(())
-}
-
-/// 窗口内容区的逻辑尺寸。The window's inner size in logical pixels.
-fn logical_size(window: &tauri::Window) -> (f64, f64) {
-    let scale = window.scale_factor().unwrap_or(1.0);
-    window
-        .inner_size()
-        .map(|s| {
-            let s = s.to_logical::<f64>(scale);
-            (s.width, s.height)
-        })
-        .unwrap_or((1100.0, 760.0))
-}
-
-/// 按窗口大小摆放标题栏与网站。Lay out the title bar and the site for the window size.
-fn layout_browse_window(app: &AppHandle) {
-    let Some(window) = app.get_window(BROWSE) else {
-        return;
-    };
-    let (width, height) = logical_size(&window);
-    if let Some(bar) = app.get_webview(BROWSE_BAR) {
-        let _ = bar.set_position(LogicalPosition::new(0.0, 0.0));
-        let _ = bar.set_size(LogicalSize::new(width, BAR_HEIGHT));
-    }
-    if let Some(site) = app.get_webview(BROWSE_SITE) {
-        let _ = site.set_position(LogicalPosition::new(0.0, BAR_HEIGHT));
-        let _ = site.set_size(LogicalSize::new(width, (height - BAR_HEIGHT).max(1.0)));
-    }
 }
 
 /// 预览窗口的下载：音频文件改存到音效库的「下载」文件夹，已有同名文件就不再重复下载；

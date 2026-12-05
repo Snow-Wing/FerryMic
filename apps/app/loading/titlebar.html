@@ -4,108 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- 音效资源预览窗口的标题栏：网站名、地址、在浏览器中打开、最小化 / 最大化 / 关闭。
+         样式来自 titlebar.css（和主窗口的标题栏同一份）。
          Title bar of the sound-site preview window: site name, address, open in browser,
-         minimize / maximize / close. -->
-    <style>
-      :root {
-        --bg: #ffffff;
-        --text: #161a22;
-        --muted: #8a92a3;
-        --hover: rgba(16, 24, 40, 0.07);
-        --border: rgba(16, 24, 40, 0.08);
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #14161b;
-          --text: #eceef3;
-          --muted: #7d8494;
-          --hover: rgba(255, 255, 255, 0.08);
-          --border: rgba(255, 255, 255, 0.07);
-        }
-      }
-      * {
-        box-sizing: border-box;
-      }
-      html,
-      body {
-        margin: 0;
-        height: 100%;
-        overflow: hidden;
-        background: var(--bg);
-        color: var(--text);
-        font: 12px/1 system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
-        user-select: none;
-      }
-      .bar {
-        display: flex;
-        align-items: stretch;
-        height: 100%;
-        border-bottom: 1px solid var(--border);
-      }
-      .drag {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 0 12px;
-      }
-      .logo {
-        flex: none;
-        width: 16px;
-        height: 16px;
-        color: #7b6cff;
-      }
-      .title {
-        font-weight: 600;
-        white-space: nowrap;
-      }
-      .host {
-        min-width: 0;
-        color: var(--muted);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      button {
-        flex: none;
-        width: 46px;
-        border: none;
-        background: transparent;
-        color: var(--text);
-        display: grid;
-        place-items: center;
-        cursor: default;
-      }
-      button:hover {
-        background: var(--hover);
-      }
-      button svg {
-        width: 16px;
-        height: 16px;
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 1.4;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-      }
-      #open svg {
-        stroke-width: 1.6;
-      }
-      #close:hover {
-        background: #e81123;
-        color: #fff;
-      }
-      .sep {
-        width: 1px;
-        margin: 9px 4px;
-        background: var(--border);
-      }
-    </style>
+         minimize / maximize / close. The styles come from titlebar.css, the same sheet the
+         main window's bar uses. -->
+    <title>FerryMic</title>
+    <link rel="stylesheet" href="titlebar.css" />
   </head>
   <body>
     <div class="bar">
-      <!-- 拖动区：按住拖动窗口，双击最大化。Drag area: drag to move, double-click to maximize. -->
+      <!-- 拖动区：按住拖动窗口。Drag area: drag to move the window. -->
       <div class="drag" data-tauri-drag-region="deep">
         <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="3" y="9" width="2.6" height="6" rx="1.3" fill="currentColor" />
@@ -133,6 +41,11 @@
       document.getElementById('min').onclick = () => invoke('plugin:window|minimize');
       document.getElementById('max').onclick = () => invoke('plugin:window|toggle_maximize');
       document.getElementById('close').onclick = () => invoke('plugin:window|close');
+      // 双击标题栏切换最大化。Double-click the bar to toggle maximise.
+      document.querySelector('.bar').addEventListener('dblclick', (e) => {
+        if (e.target.closest('button')) return;
+        invoke('plugin:window|toggle_maximize');
+      });
       // 在浏览器中打开：跳到保留地址，由 App 拦下后用系统浏览器打开当前网页。
       // Open in browser: navigate to a reserved address the app intercepts.
       document.getElementById('open').onclick = () => {
@@ -153,6 +66,10 @@
         const open = document.getElementById('open');
         open.title = init.openTitle;
         open.setAttribute('aria-label', init.openTitle);
+        // 主题跟主窗口一致（外壳按设置推过来；跟随系统时是空串）。Same theme as the main window.
+        if (init.theme === 'dark' || init.theme === 'light') {
+          document.documentElement.dataset.theme = init.theme;
+        }
       }
     </script>
   </body>

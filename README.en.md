@@ -61,6 +61,21 @@ Every push to `main` and every PR runs `.github/workflows/ci.yml`: formatting, c
 
 ## Changelog
 
+### v0.1.2
+
+- ✨ **Self-drawn title bar (same on Windows and Linux)**: neither the main window nor the sound-site
+  preview window uses the system title bar any more. Both draw the same bar from one stylesheet
+  (`apps/app/loading/titlebar.css`): logo + title on the left (drag area), minimize / maximize / close
+  on the right, double-click to toggle. The Windows "caption buttons get squashed when maximized"
+  problem goes away, and so does the per-desktop title bar on Linux.
+- 🐧 **Fixed the Linux preview window's title bar growing**: on Linux Tauri packs child webviews into the
+  window's vertical GtkBox, which ignores position/size, so the bar ended up taking half the window. The
+  heights are now pinned the GTK way (whole physical pixels, recomputed on window height and scale
+  changes): the bar stays 38px and the content fills the rest, matching Windows.
+- 🎨 **The splash and the title bar share one colour**: while starting up the bar uses the UI's own
+  `--bg` and draws no divider, so it reads as a single surface; the divider appears when the UI takes
+  over. The bar follows the theme setting (system / dark / light) instead of being hard-coded.
+
 ### v0.1.1
 
 - ✨ **Start-up splash**: the window opens on the FerryMic logo, centred and following the system dark / light

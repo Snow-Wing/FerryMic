@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!-- 主窗口的自绘标题栏：左边 logo + 标题（拖动区），右边最小化 / 最大化 / 关闭。
+     样式和音效资源预览窗口共用 titlebar.css，所以两个窗口的标题栏细节完全一致。
+     Self-drawn title bar of the main window: logo + title on the left (drag area), minimise /
+     maximise / close on the right. The styles come from titlebar.css, the same sheet the
+     sound-site preview window uses, so both bars look identical.
+
+     启动阶段外壳给 html 打上 data-phase="splash"：底色和启动画面同色、下边线透明，看不出分界；
+     界面换上时外壳把它改成 "ui"，下边线才出来。
+     The shell sets data-phase="splash" while starting up (same colour as the splash, no
+     divider) and flips it to "ui" when the UI takes over. -->
+<html lang="zh-CN" data-phase="splash">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FerryMic</title>
+    <link rel="stylesheet" href="titlebar.css" />
+  </head>
+  <body>
+    <div class="bar" id="bar">
+      <!-- 拖动区：按住拖动窗口，双击最大化 / 还原。Drag area: drag to move, double-click to toggle. -->
+      <div class="drag" data-tauri-drag-region="deep">
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="9" width="2.6" height="6" rx="1.3" fill="currentColor" />
+          <rect x="7.4" y="5" width="2.6" height="14" rx="1.3" fill="currentColor" />
+          <rect x="11.8" y="7.5" width="2.6" height="9" rx="1.3" fill="currentColor" />
+          <rect x="16.2" y="3.5" width="2.6" height="17" rx="1.3" fill="currentColor" />
+          <rect x="20.4" y="10" width="2.2" height="4" rx="1.1" fill="currentColor" />
+        </svg>
+        <span class="title">FerryMic</span>
+      </div>
+      <button id="min" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 24 24"><path d="M6.5 12h11" /></svg>
+      </button>
+      <button id="max" title="最大化" aria-label="最大化">
+        <svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1" /></svg>
+      </button>
+      <button id="close" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" /></svg>
+      </button>
+    </div>
+    <script>
+      (function () {
+        // 窗口按钮走 Tauri 的窗口命令（只给这个标题栏开放了这几项权限）。
+        // Window buttons use Tauri's window commands (only these permissions are granted, and
+        // only to this title bar).
+        const invoke = (cmd) => window.__TAURI_INTERNALS__.invoke(cmd, {});
+        const min = document.getElementById('min');
+        const max = document.getElementById('max');
+        const close = document.getElementById('close');
+
+        const ICON_MAX = '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1" /></svg>';
+        const ICON_RESTORE =
+          '<svg viewBox="0 0 24 24"><rect x="6.5" y="9" width="8.5" height="8.5" rx="1" />' +
+          '<path d="M9 9V6.5h8.5V15" /></svg>';
+
+        min.onclick = () => invoke('plugin:window|minimize');
+        max.onclick = () => invoke('plugin:window|toggle_maximize');
+        close.onclick = () => invoke('plugin:window|close');
+
+        // 双击标题栏切换最大化（和系统标题栏的行为一致）。
+        // Double-clicking the bar toggles maximise, like a system title bar.
+        document.getElementById('bar').addEventListener('dblclick', (e) => {
+          if (e.target.closest('button')) return;
+          invoke('plugin:window|toggle_maximize');
+        });
+
+        // 最大化时换成「还原」图标。Swap in the "restore" icon while maximised.
+        let maximized = null;
+        async function sync() {
+          try {
+            const m = await invoke('plugin:window|is_maximized');
+            if (m === maximized) return;
+            maximized = m;
+            max.innerHTML = m ? ICON_RESTORE : ICON_MAX;
+            const label = m ? '还原' : '最大化';
+            max.title = label;
+            max.setAttribute('aria-label', label);
+          } catch (e) {
+            // 权限没配好时不要刷屏：只在控制台留一条。Don't spam: one console line is enough.
+            console.warn('window state unavailable', e);
+          }
+        }
+        setInterval(sync, 700);
+        sync();
+
+        // 主题：外壳会在服务就绪后按设置推 data-theme（跟随系统时删掉，退回媒体查询）。
+        // The shell pushes data-theme once settings are known; in "system" mode it removes it
+        // and the media query takes over.
+        const init = window.__FERRY_INIT__;
+        if (init && (init.theme === 'dark' || init.theme === 'light')) {
+          document.documentElement.dataset.theme = init.theme;
+        }
+      })();
+    </script>
+  </body>
+</html>

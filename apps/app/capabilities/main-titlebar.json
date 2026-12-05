@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-titlebar",
+  "description": "主窗口的自绘标题栏：只允许拖动窗口和最小化 / 最大化 / 关闭本窗口。Custom title bar of the main window: dragging and minimize / maximize / close only.",
+  "webviews": ["main-bar"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close"
+  ]
+}

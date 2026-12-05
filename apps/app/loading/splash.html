@@ -12,7 +12,9 @@
     <title>FerryMic</title>
     <style>
       /* 与 apps/web/src/style.css 的 --bg 一致（深色 #0d0e12 / 浅色 #f4f5f8）。
-         Same --bg as apps/web/src/style.css (dark #0d0e12 / light #f4f5f8). */
+         启动时外壳会按设置推 data-theme（跟随系统时删掉，退回下面的媒体查询）。
+         Same --bg as apps/web/src/style.css (dark #0d0e12 / light #f4f5f8); the shell pushes
+         data-theme from the settings and removes it in "follow system" mode. */
       :root {
         color-scheme: dark;
         --bg: #0d0e12;
@@ -26,6 +28,16 @@
           --bg: #f4f5f8;
           --logo: url(splash/logo-light.png);
         }
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --bg: #0d0e12;
+        --logo: url(splash/logo-dark.png);
+      }
+      :root[data-theme='light'] {
+        color-scheme: light;
+        --bg: #f4f5f8;
+        --logo: url(splash/logo-light.png);
       }
 
       html,

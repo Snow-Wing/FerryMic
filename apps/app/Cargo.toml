@@ -19,3 +19,12 @@ tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 log = { workspace = true }
 env_logger = { workspace = true }
+
+# Linux：子 webview 是被塞进窗口的垂直 GtkBox 里的，位置 / 尺寸要用 GTK 的方式给
+# （固定高度 + 不纵向扩展），否则标题栏会把整个窗口撑开。版本和 tauri 用的一致。
+# Linux: child webviews are packed into the window's vertical GtkBox, so their height has to be
+# pinned the GTK way (fixed request + no vertical expansion) or the title bar eats the window.
+# Versions match the ones tauri already uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = "2.0"

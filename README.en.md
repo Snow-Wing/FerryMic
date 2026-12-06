@@ -69,7 +69,7 @@ Every push to `main` and every PR runs `.github/workflows/ci.yml`: formatting, c
   frame of the next launch already has the colour you picked** instead of waiting for the service. The
   wordmark itself stays black / white.
 - 🔍 **Bigger, finer window buttons**: the minimize / maximize / close glyphs went from a 16px box
-  (~0.9px strokes) to a **24px box with 1.1px strokes** — clear without the heavy look. The wave icon
+  (~0.9px strokes) to a **24px box with 0.95px strokes** — clear without the heavy look. The wave icon
   is 18px and the wordmark 13px, balancing the buttons on the right. Bar height, button width and
   hover areas are unchanged, and the "restore" glyph was adjusted to match.
 - 🗑️ **Removed the "taskbar / tray icon follows the accent" toggle**: it rotated the app icon's hue

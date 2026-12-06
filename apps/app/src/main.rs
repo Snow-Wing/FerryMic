@@ -471,11 +471,12 @@ fn chrome_script(theme: Option<bool>, accent: &str, dark: bool) -> String {
     )
 }
 
-/// 主题色如果和标题栏 / 启动画面的底色太接近（比如浅色主题配近白色），波浪和 i 点会看不见；
-/// 这时把明度往远离底色的一侧推一点，其余情况原样返回。
-/// If the accent is too close to the chrome background (a light theme with a near-white accent,
-/// say) the waves and the dot would vanish: nudge the lightness away from the background.
-/// Otherwise the colour is returned untouched.
+/// 主题色如果和标题栏 / 启动画面的底色几乎一样（比如浅色主题配近白色），波浪和 i 点会看不见，
+/// 这时把明度往远离底色的一侧推一点。**只在这种情况下才动它**——正常颜色原样返回，保证
+/// 「选什么颜色就是什么颜色」（默认紫在浅色 / 深色下完全一致）。
+/// Only when the accent is nearly identical to the chrome background (a light theme with a
+/// near-white accent, say) is the lightness nudged away; every normal colour passes through
+/// untouched, so the picker colour is exactly what you get in both themes.
 fn readable_accent(accent: &str, dark: bool) -> String {
     let Some(n) = accent
         .strip_prefix('#')
@@ -483,19 +484,39 @@ fn readable_accent(accent: &str, dark: bool) -> String {
     else {
         return accent.to_string();
     };
-    let (r, g, b) = ((n >> 16) as u8, (n >> 8) as u8, n as u8);
-    let (hue, sat, light) = rgb_to_hsl(r, g, b);
-    let bg = if dark { 0.05 } else { 0.96 };
-    if (light - bg).abs() >= 0.35 {
+    let rgb = ((n >> 16) as u8, (n >> 8) as u8, n as u8);
+    let bg = if dark { (13, 14, 18) } else { (244, 245, 248) };
+    if contrast_ratio(rgb, bg) >= 1.5 {
         return accent.to_string();
     }
+    let (hue, sat, light) = rgb_to_hsl(rgb.0, rgb.1, rgb.2);
     let target = if dark {
-        light.max(0.62)
+        light.max(0.55)
     } else {
-        light.min(0.42)
+        light.min(0.45)
     };
     let (r, g, b) = hsl_to_rgb(hue, sat, target);
     format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// 相对亮度（WCAG）。Relative luminance (WCAG).
+fn luminance(r: u8, g: u8, b: u8) -> f32 {
+    let channel = |c: u8| {
+        let c = c as f32 / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+/// 两个颜色的对比度（1 = 完全一样，21 = 黑白）。Contrast ratio between two colours.
+fn contrast_ratio(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
+    let (la, lb) = (luminance(a.0, a.1, a.2), luminance(b.0, b.1, b.2));
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 /// 系统（或窗口）当前是不是深色。Is the system (or window) dark right now?
@@ -1120,13 +1141,14 @@ mod tests {
 
     #[test]
     fn accent_near_background_is_nudged() {
-        // 深色主题下近黑的主题色会被提亮，正常的颜色原样返回，非法值不改。
-        // A near-black accent on the dark theme gets lightened; a normal colour and an invalid
-        // value pass through untouched.
-        let nudged = readable_accent("#0a0a0a", true);
-        assert_ne!(nudged, "#0a0a0a");
-        assert_eq!(nudged.len(), 7);
+        // 正常颜色（包括默认紫）在深色 / 浅色下都必须原样返回；只有几乎和底色一样的才提亮。
+        // Normal colours (the default violet included) must pass through in both themes; only a
+        // colour that is nearly identical to the background is nudged.
         assert_eq!(readable_accent("#7b6cff", true), "#7b6cff");
+        assert_eq!(readable_accent("#7b6cff", false), "#7b6cff");
+        assert_eq!(readable_accent("#22c55e", false), "#22c55e");
         assert_eq!(readable_accent("not-a-colour", true), "not-a-colour");
+        assert_ne!(readable_accent("#0a0a0a", true), "#0a0a0a");
+        assert_ne!(readable_accent("#fafafa", false), "#fafafa");
     }
 }
